@@ -267,58 +267,74 @@ def parse_ecb() -> list[datetime]:
 # ============================================================
 
 def parse_rba() -> list[datetime]:
-    """
-    Reliable RBA 2026 schedule.
-    Decision is released at 14:30 Sydney time on the second meeting day.
-    """
+    soup = BeautifulSoup(fetch(RBA_URL), "html.parser")
+    meetings = []
 
-    official_dates = [
-        (2026, 2, 3),
-        (2026, 3, 17),
-        (2026, 5, 5),
-        (2026, 6, 16),
-        (2026, 8, 11),
-        (2026, 9, 29),
-        (2026, 11, 3),
-        (2026, 12, 8),
-        # 2027
-        (2027, 2, 9),
-        (2027, 3, 23),
-        (2027, 5, 4),
-        (2027, 6, 22),
-        (2027, 8, 10),
-        (2027, 9, 28),
-        (2027, 11, 2),
-        (2027, 12, 14),
-        # 2028
-        (2028, 2, 8),
-        (2028, 3, 28),
-        (2028, 5, 2),
-        (2028, 6, 20),
-        (2028, 8, 1),
-        (2028, 9, 19),
-        (2028, 11, 7),
-        (2028, 12, 12),
-    ]
+    for table in soup.find_all("table"):
+        headers = [
+            normalise_spaces(th.get_text(" ", strip=True))
+            for th in table.find_all("th")
+        ]
 
-    meetings = [
-        datetime(
-            year,
-            month,
-            day,
-            14,
-            30,
-            tzinfo=SYDNEY,
-        )
-        for year, month, day in official_dates
-    ]
+        if not any("Monetary Policy Board" in h for h in headers):
+            continue
+
+        caption = table.find("caption")
+        year_text = caption.get_text(" ", strip=True) if caption else ""
+        match = re.search(r"\b(20\d{2})\b", year_text)
+
+        if match:
+            year = int(match.group(1))
+        else:
+            year = find_nearest_rba_year(table)
+
+        if not year:
+            continue
+
+        for row in table.find_all("tr"):
+            cells = row.find_all(["th", "td"], recursive=False)
+
+            if len(cells) < 2:
+                continue
+
+            value = normalise_spaces(
+                cells[1].get_text(" ", strip=True)
+            )
+
+            match = re.search(
+                r"(\d{1,2})\s+(" +
+                "|".join(MONTHS.keys()) + r")\b",
+                value,
+                flags=re.I,
+            )
+
+            matches = list(re.finditer(
+                r"(\d{1,2})\s+(" +
+                "|".join(MONTHS.keys()) + r")\b",
+                value,
+                flags=re.I,
+            ))
+
+            if not matches:
+                continue
+
+            last = matches[-1]
+
+            meetings.append(datetime(
+                year,
+                MONTHS[last.group(2).lower()],
+                int(last.group(1)),
+                14, 30,
+                tzinfo=SYDNEY,
+            ))
+
+    meetings = unique_sorted(meetings)
 
     print("RBA parsed dates:", flush=True)
     for meeting in meetings:
         print(f"  {meeting.date()}", flush=True)
 
     return meetings
-
 
 def find_nearest_rba_year(table) -> int | None:
     """
