@@ -2,20 +2,24 @@ name: Update Calendar Feeds
 
 on:
   schedule:
-    - cron: "0 21 * * *"  # 06:00 JST daily
+    - cron: "0 21 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: calendar-feed-update
+  cancel-in-progress: false
 
 jobs:
   run:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -23,21 +27,46 @@ jobs:
         run: pip install requests beautifulsoup4 icalendar
 
       - name: Generate JGB calendar
+        id: jgb
+        continue-on-error: true
         run: python update_calendar.py
 
       - name: Generate central-bank calendar
+        id: central
+        continue-on-error: true
         run: python update_central_banks.py
 
-      - name: Commit updated feeds
+      - name: Commit successful feeds
+        env:
+          JGB_STATUS: ${{ steps.jgb.outcome }}
+          CB_STATUS: ${{ steps.central.outcome }}
         run: |
           git config user.name "bot"
           git config user.email "bot@bot.com"
 
-          git add calendar.ics central_banks.ics
+          if [ "$JGB_STATUS" = "success" ]; then
+            git add calendar.ics
+          fi
+
+          if [ "$CB_STATUS" = "success" ]; then
+            git add central_banks.ics
+          fi
 
           if git diff --cached --quiet; then
             echo "No calendar changes"
           else
             git commit -m "Update calendar feeds"
             git push
+          fi
+
+      - name: Report generation failures
+        if: always()
+        env:
+          JGB_STATUS: ${{ steps.jgb.outcome }}
+          CB_STATUS: ${{ steps.central.outcome }}
+        run: |
+          if [ "$JGB_STATUS" != "success" ] || \
+             [ "$CB_STATUS" != "success" ]; then
+            echo "::error::Calendar generation failed"
+            exit 1
           fi
